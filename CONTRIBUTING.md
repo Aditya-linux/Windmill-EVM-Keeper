@@ -1,8 +1,8 @@
-# Contributing to EVM Keeper Template
+# Contributing to Windmill-EVM-Keeper
 
 ⭐ First off, thank you for considering contributing to this project! ⭐
 
-We welcome contributions from everyone. By participating in this project, you agree to abide by our Code of Conduct.
+We welcome contributions from everyone. By participating in this project, you agree to follow our [community guidelines](#community-guidelines).
 
 ## � IMPORTANT: Discord Communication is Mandatory
 
@@ -74,34 +74,36 @@ What we expect:
 
 ### Setup
 
-1. **Fork the Repository**
+1. **Fork the [Repository](https://github.com/StabilityNexus/Windmill-EVM-Keeper)**
    ```bash
    # Click the 'Fork' button at the top right of this page
    ```
 
 2. **Clone Your Fork**
    ```bash
-   git clone https://github.com/YOUR_USERNAME/Windmill-EVM-Keeper2.git
-   cd Windmill-EVM-Keeper2
+   git clone https://github.com/YOUR_USERNAME/Windmill-EVM-Keeper.git
+   cd Windmill-EVM-Keeper
    ```
 
 3. **Add Upstream Remote**
    ```bash
-   git remote add upstream https://github.com/StabilityNexus/Windmill-EVM-Keeper2.git
+   git remote add upstream https://github.com/StabilityNexus/Windmill-EVM-Keeper.git
    ```
 
 4. **Install Dependencies**
    ```bash
-   npm install
-   # or yarn install
-   # or pnpm install
+   npm ci
    ```
 
-5. **Run the Project**
+5. **Configure and Run the Keeper**
+
+   If you do not already have a `.env` file, copy `.env.example` to `.env` with `cp .env.example .env`. Configure the RPC URL, chain ID, contract address, and keeper credentials for your environment.
+
    ```bash
-   cp .env.example .env
-   npm run start:once
+   npm run start:dry-run
    ```
+
+   To run a single live cycle after checking the dry-run output, use `npm run start:once`.
 
 ## 🔄 Development Workflow
 
@@ -540,5 +542,5 @@ If you encounter issues not covered here:
 - Check for existing PRs before starting to avoid duplication, as there might PRs that didn't mention the related issue
 
 
-Thank you for contributing to the keeper template. Your work helps future protocol keepers ship faster and safer.
+Thank you for contributing to Windmill-EVM-Keeper. Your work helps future protocol keepers ship faster and safer.
 
