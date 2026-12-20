@@ -2,7 +2,7 @@
 
 ⭐ First off, thank you for considering contributing to this project! ⭐
 
-We welcome contributions from everyone. By participating in this project, you agree to follow our [community guidelines](#community-guidelines).
+We welcome contributions from everyone. By participating in this project, you agree to follow our [community guidelines](#-community-guidelines).
 
 ## � IMPORTANT: Discord Communication is Mandatory
 
