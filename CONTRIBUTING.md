@@ -102,10 +102,10 @@ What we expect:
    ```bash
    npm run start:dry-run
    ```
+### NOTE:
+  -  To run a single live cycle after checking the dry-run output, use `npm run start:once`.
 
-   To run a single live cycle after checking the dry-run output, use `npm run start:once`.
-
-   Before running a live keeper cycle, ensure `DRY_RUN=false` is set in your `.env` file. Otherwise, `npm run start:once` will run in dry-run mode without submitting matching transactions.
+ -   Before running a live keeper cycle, ensure `DRY_RUN=false` is set in your `.env` file. Otherwise, `npm run start:once` will run in dry-run mode without submitting matching transactions.
 
 ## 🔄 Development Workflow
 
