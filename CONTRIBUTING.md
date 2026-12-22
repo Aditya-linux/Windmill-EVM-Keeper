@@ -105,6 +105,8 @@ What we expect:
 
    To run a single live cycle after checking the dry-run output, use `npm run start:once`.
 
+   Before running a live keeper cycle, ensure `DRY_RUN=false` is set in your `.env` file. Otherwise, `npm run start:once` will run in dry-run mode without submitting matching transactions.
+
 ## 🔄 Development Workflow
 
 ### 1. Create a Feature Branch
