@@ -394,6 +394,18 @@ export function createWindmillStrategy() {
       const buyIdStr = item.buy.id.toString();
       const sellIdStr = item.sell.id.toString();
       logger.info(`Executing match: buyId=${buyIdStr}, sellId=${sellIdStr}`);
+      if (typeof contract.matchOrders?.staticCall === "function") {
+        try {
+          await contract.matchOrders.staticCall(item.buy.id, item.sell.id, deadline);
+        } catch (error) {
+          const reason =
+            error?.shortMessage ?? error?.reason ?? error?.message ?? String(error);
+          logger.warn(
+            `Match preflight failed: buyId=${buyIdStr}, sellId=${sellIdStr}: ${reason}`
+          );
+          return { skipped: true, reason };
+        }
+      }
       const tx = await contract.matchOrders(item.buy.id, item.sell.id, deadline);
 
       pendingOrderIds.add(buyIdStr);

@@ -201,6 +201,15 @@ export class KeeperRunner {
           config: this.config
         });
 
+        if (result && typeof result === "object" && result.skipped === true) {
+          skipped += 1;
+          this.logger.info("Work item skipped", {
+            item: itemLabel,
+            reason: result.reason ?? "skipped"
+          });
+          continue;
+        }
+
         const tx = resolveTransaction(result);
         if (tx && typeof tx.wait === "function") {
           const receipt = await tx.wait(this.config.txConfirmations);

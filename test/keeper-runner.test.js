@@ -104,6 +104,52 @@ test("runCycle skips execution in DRY_RUN mode", async () => {
   await runner.runCycle();
 });
 
+test("runCycle records preflight-skipped items without failing the cycle", async () => {
+  const executed = [];
+  const strategy = {
+    name: "preflight-skip-test",
+    requiresSigner: false,
+    requiresContract: false,
+    abi: [],
+    async getWorkItems() {
+      return [{ id: 1 }, { id: 2 }];
+    },
+    async executeWorkItem({ item }) {
+      executed.push(item.id);
+      if (item.id === 1) {
+        return { skipped: true, reason: "OrderNotActive" };
+      }
+      return {
+        hash: "0x2",
+        async wait() {
+          return { status: 1 };
+        }
+      };
+    },
+    describeWorkItem(item) {
+      return `id=${item.id}`;
+    }
+  };
+
+  const runner = new KeeperRunner({
+    config: createBaseConfig(),
+    provider: createProvider(),
+    signer: null,
+    contract: null,
+    strategy,
+    logger: createLogger()
+  });
+  runner.isReady = true;
+
+  await runner.runCycle();
+
+  assert.deepEqual(executed, [1, 2]);
+  assert.equal(runner.getStatus().lastCycle.skipped, 1);
+  assert.equal(runner.getStatus().lastCycle.succeeded, 1);
+  assert.equal(runner.getStatus().lastCycle.failed, 0);
+  assert.equal(runner.getStatus().isHealthy, true);
+});
+
 test("logStartup fails on chain-id mismatch", async () => {
   const strategy = {
     name: "chain-id-test",
