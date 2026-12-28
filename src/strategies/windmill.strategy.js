@@ -398,6 +398,9 @@ export function createWindmillStrategy() {
         try {
           await contract.matchOrders.staticCall(item.buy.id, item.sell.id, deadline);
         } catch (error) {
+          if (error?.code !== "CALL_EXCEPTION") {
+            throw error;
+          }
           const reason =
             error?.shortMessage ?? error?.reason ?? error?.message ?? String(error);
           logger.warn(

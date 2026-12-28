@@ -182,7 +182,9 @@ test("Windmill Strategy - skips a match when preflight simulation reverts", asyn
     return { hash: "0xshould-not-send" };
   };
   matchOrders.staticCall = async () => {
-    throw new Error("execution reverted: OrderNotActive");
+    throw Object.assign(new Error("execution reverted: OrderNotActive"), {
+      code: "CALL_EXCEPTION"
+    });
   };
 
   const result = await strategy.executeWorkItem({
@@ -194,6 +196,33 @@ test("Windmill Strategy - skips a match when preflight simulation reverts", asyn
   assert.equal(matchOrdersCalled, false);
   assert.equal(result.skipped, true);
   assert.match(result.reason, /OrderNotActive/);
+});
+
+test("Windmill Strategy - propagates non-revert preflight errors", async () => {
+  const strategy = createWindmillStrategy();
+  const logger = createMockLogger();
+  let matchOrdersCalled = false;
+  const networkError = Object.assign(new Error("RPC unavailable"), {
+    code: "NETWORK_ERROR"
+  });
+
+  const matchOrders = async () => {
+    matchOrdersCalled = true;
+    return { hash: "0xshould-not-send" };
+  };
+  matchOrders.staticCall = async () => {
+    throw networkError;
+  };
+
+  await assert.rejects(
+    () => strategy.executeWorkItem({
+      item: { buy: { id: 101n }, sell: { id: 202n } },
+      contract: { matchOrders },
+      logger
+    }),
+    (error) => error === networkError
+  );
+  assert.equal(matchOrdersCalled, false);
 });
 
 test("Windmill Strategy - tracks pending settlements and skips them in getWorkItems", async () => {
