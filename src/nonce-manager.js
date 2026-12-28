@@ -89,7 +89,8 @@ export class RecoverableNonceManager extends ethers.NonceManager {
         }
       }
     } catch {
-      // Do not blindly reset cached nonces when the RPC nonce lookup itself fails.
+      // Re-read the provider nonce next send; #highestSentNonce remains monotonic.
+      super.reset();
     }
   }
 }

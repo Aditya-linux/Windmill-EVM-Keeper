@@ -380,7 +380,7 @@ test("RecoverableNonceManager does not reuse a broadcast nonce after concurrent 
   ]);
 });
 
-test("RecoverableNonceManager does not reset cached nonce when reconcileNonce RPC lookup throws", async () => {
+test("RecoverableNonceManager re-reads provider nonce after reconcileNonce RPC lookup recovers", async () => {
   const broadcastNonces = [];
   let sendCalls = 0;
   let countCalls = 0;
@@ -393,7 +393,10 @@ test("RecoverableNonceManager does not reset cached nonce when reconcileNonce RP
         if (countCalls === 1) {
           return 20;
         }
-        throw new Error("RPC timeout while reconciling nonce");
+        if (countCalls === 2) {
+          throw new Error("RPC timeout while reconciling nonce");
+        }
+        return 21;
       }
     },
     async getAddress() { return this.address; },
@@ -420,6 +423,103 @@ test("RecoverableNonceManager does not reset cached nonce when reconcileNonce RP
 
   assert.deepEqual(broadcastNonces, [
     { data: "txA", nonce: 20 },
-    { data: "txC", nonce: 22 }
+    { data: "txC", nonce: 21 }
   ]);
+});
+
+function createTimeoutRecoveryManager(initialNonce) {
+  let pendingCount = initialNonce;
+  let rpcAvailable = true;
+  let sendCalls = 0;
+  const broadcastNonces = [];
+  const mockProvider = {
+    async getTransactionCount() {
+      if (!rpcAvailable) {
+        throw new Error("RPC unavailable");
+      }
+      return pendingCount;
+    }
+  };
+  const mockBaseSigner = {
+    address: "0x1234567890123456789012345678901234567890",
+    provider: mockProvider,
+    async getAddress() { return this.address; },
+    async getNonce() {
+      if (!rpcAvailable) {
+        throw new Error("RPC unavailable");
+      }
+      return pendingCount;
+    },
+    async populateTransaction(tx) { return { ...tx }; },
+    async sendTransaction(tx) {
+      broadcastNonces.push(tx.nonce);
+      sendCalls += 1;
+      if (sendCalls === 1) {
+        rpcAvailable = false;
+        throw new Error("broadcast timeout");
+      }
+      return { hash: `0x${tx.nonce}` };
+    }
+  };
+
+  return {
+    managedSigner: new RecoverableNonceManager(mockBaseSigner),
+    broadcastNonces,
+    setPendingCount(value) { pendingCount = value; },
+    setRpcAvailable(value) { rpcAvailable = value; }
+  };
+}
+
+test("RecoverableNonceManager reuses nonce when timed-out broadcast was never accepted", async () => {
+  const initialNonce = 30;
+  const { managedSigner, broadcastNonces, setRpcAvailable } =
+    createTimeoutRecoveryManager(initialNonce);
+
+  await assert.rejects(
+    () => managedSigner.sendTransaction({ data: "txA" }),
+    /broadcast timeout/
+  );
+
+  setRpcAvailable(true);
+  await managedSigner.sendTransaction({ data: "txB" });
+
+  assert.deepEqual(broadcastNonces, [initialNonce, initialNonce]);
+});
+
+test("RecoverableNonceManager follows provider nonce when timed-out broadcast was accepted", async () => {
+  const initialNonce = 40;
+  const { managedSigner, broadcastNonces, setPendingCount, setRpcAvailable } =
+    createTimeoutRecoveryManager(initialNonce);
+
+  await assert.rejects(
+    () => managedSigner.sendTransaction({ data: "txA" }),
+    /broadcast timeout/
+  );
+
+  setPendingCount(initialNonce + 1);
+  setRpcAvailable(true);
+  await managedSigner.sendTransaction({ data: "txB" });
+
+  assert.deepEqual(broadcastNonces, [initialNonce, initialNonce + 1]);
+});
+
+test("RecoverableNonceManager does not broadcast while nonce lookup remains unavailable", async () => {
+  const initialNonce = 50;
+  const { managedSigner, broadcastNonces, setRpcAvailable } =
+    createTimeoutRecoveryManager(initialNonce);
+
+  await assert.rejects(
+    () => managedSigner.sendTransaction({ data: "txA" }),
+    /broadcast timeout/
+  );
+  await assert.rejects(
+    () => managedSigner.sendTransaction({ data: "txB" }),
+    /RPC unavailable/
+  );
+  assert.deepEqual(broadcastNonces, [initialNonce]);
+
+  setRpcAvailable(true);
+  await managedSigner.sendTransaction({ data: "txC" });
+
+  assert.deepEqual(broadcastNonces, [initialNonce, initialNonce]);
 });
