@@ -435,6 +435,7 @@ test("Windmill Strategy - returns empty array and skips scanning when exchange i
 
   let blockNumberCalled = false;
   let queryFilterCalled = false;
+  let getPairSlotCountCalled = false;
   let getOrdersByPairCalled = false;
 
   const provider = {
@@ -451,6 +452,10 @@ test("Windmill Strategy - returns empty array and skips scanning when exchange i
       queryFilterCalled = true;
       return [];
     },
+    async getPairSlotCount() {
+      getPairSlotCountCalled = true;
+      return 500n;
+    },
     async getOrdersByPair() {
       getOrdersByPairCalled = true;
       return [];
@@ -461,6 +466,7 @@ test("Windmill Strategy - returns empty array and skips scanning when exchange i
   assert.deepEqual(items, []);
   assert.equal(blockNumberCalled, false);
   assert.equal(queryFilterCalled, false);
+  assert.equal(getPairSlotCountCalled, false);
   assert.equal(getOrdersByPairCalled, false);
   assert(warnLogs.some((msg) => msg.includes("Exchange is paused")));
 });
@@ -532,6 +538,7 @@ test("Windmill Strategy - discovers new pairs from OrderCreated events and match
     async queryFilter() {
       return [{ args: { tokenIn: tokenB, tokenOut: tokenA } }];
     },
+    async getPairSlotCount() { return 500n; },
     async getOrdersByPair(t0, t1) {
       if (t0.toLowerCase() === tokenA && t1.toLowerCase() === tokenB) {
         return [1n, 2n];
@@ -575,6 +582,7 @@ test("Windmill Strategy - filters out inactive and expired orders", async () => 
     async paused() { return false; },
     filters: { OrderCreated() { return "filter"; } },
     async queryFilter() { return []; },
+    async getPairSlotCount() { return 500n; },
     async getOrdersByPair(t0) {
       return t0.toLowerCase() === targetToken0 ? [10n, 11n, 12n] : [];
     },
@@ -592,7 +600,7 @@ test("Windmill Strategy - filters out inactive and expired orders", async () => 
   assert.deepEqual(priceCalls, [12n]);
 });
 
-test("Windmill Strategy - sorts buys descending and sells ascending by price and matches each order once", async () => {
+test("Windmill Strategy - sorts buys descending and sells ascending by price and matches multiple pairs without duplicate orders", async () => {
   const strategy = createWindmillStrategy();
   const logger = createMockLogger();
 
@@ -604,15 +612,17 @@ test("Windmill Strategy - sorts buys descending and sells ascending by price and
     [2n, { id: 2n, maker: "0x2", isBuy: true, active: true, expiry: 0n, tokenIn: token1, tokenOut: token0 }],
     [3n, { id: 3n, maker: "0x3", isBuy: true, active: true, expiry: 0n, tokenIn: token1, tokenOut: token0 }],
     [4n, { id: 4n, maker: "0x4", isBuy: false, active: true, expiry: 0n, tokenIn: token0, tokenOut: token1 }],
-    [5n, { id: 5n, maker: "0x5", isBuy: false, active: true, expiry: 0n, tokenIn: token0, tokenOut: token1 }]
+    [5n, { id: 5n, maker: "0x5", isBuy: false, active: true, expiry: 0n, tokenIn: token0, tokenOut: token1 }],
+    [6n, { id: 6n, maker: "0x6", isBuy: false, active: true, expiry: 0n, tokenIn: token0, tokenOut: token1 }]
   ]);
 
   const prices = new Map([
-    [1n, 90n],
-    [2n, 120n],
-    [3n, 105n],
-    [4n, 110n],
-    [5n, 95n]
+    [1n, 108n],
+    [2n, 130n],
+    [3n, 115n],
+    [4n, 120n],
+    [5n, 95n],
+    [6n, 105n]
   ]);
 
   const provider = {
@@ -623,8 +633,9 @@ test("Windmill Strategy - sorts buys descending and sells ascending by price and
     async paused() { return false; },
     filters: { OrderCreated() { return "filter"; } },
     async queryFilter() { return []; },
+    async getPairSlotCount() { return 500n; },
     async getOrdersByPair(t0) {
-      return t0.toLowerCase() === token0 ? [1n, 2n, 3n, 4n, 5n] : [];
+      return t0.toLowerCase() === token0 ? [1n, 2n, 3n, 4n, 5n, 6n] : [];
     },
     async getOrder(id) {
       return orders.get(id);
@@ -635,9 +646,19 @@ test("Windmill Strategy - sorts buys descending and sells ascending by price and
   };
 
   const matches = await strategy.getWorkItems({ now: 1000, provider, contract, logger });
-  assert.equal(matches.length, 1);
-  assert.equal(matches[0].buy.id, 2n);
-  assert.equal(matches[0].sell.id, 5n);
+  assert.equal(matches.length, 2);
+  assert.deepEqual(
+    matches.map((m) => [m.buy.id, m.sell.id]),
+    [
+      [2n, 5n],
+      [3n, 6n]
+    ]
+  );
+
+  const matchedBuyIds = matches.map((m) => m.buy.id);
+  const matchedSellIds = matches.map((m) => m.sell.id);
+  assert.equal(new Set(matchedBuyIds).size, matchedBuyIds.length, "Each buy order should match at most once");
+  assert.equal(new Set(matchedSellIds).size, matchedSellIds.length, "Each sell order should match at most once");
 });
 
 test("Windmill Strategy - prevents self-matching and mismatched token directions", async () => {
@@ -675,6 +696,7 @@ test("Windmill Strategy - prevents self-matching and mismatched token directions
     async paused() { return false; },
     filters: { OrderCreated() { return "filter"; } },
     async queryFilter() { return []; },
+    async getPairSlotCount() { return 500n; },
     async getOrdersByPair(t0) {
       return t0.toLowerCase() === token0 ? [10n, 11n, 12n] : [];
     },
@@ -691,7 +713,7 @@ test("Windmill Strategy - prevents self-matching and mismatched token directions
   assert(infoLogs.some((msg) => msg.includes("SelfMatch prevented")));
 });
 
-test("Windmill Strategy - paginates getOrdersByPair when page reaches limit", async () => {
+test("Windmill Strategy - paginates getOrdersByPair when slotCount exceeds limit", async () => {
   const strategy = createWindmillStrategy();
   const logger = createMockLogger();
 
@@ -709,6 +731,9 @@ test("Windmill Strategy - paginates getOrdersByPair when page reaches limit", as
     async paused() { return false; },
     filters: { OrderCreated() { return "filter"; } },
     async queryFilter() { return []; },
+    async getPairSlotCount(t0) {
+      return t0.toLowerCase() === token0 ? 501n : 0n;
+    },
     async getOrdersByPair(t0, _t1, cursor, limit) {
       if (t0.toLowerCase() !== token0) return [];
       cursors.push({ cursor, limit });
@@ -759,6 +784,7 @@ test("Windmill Strategy - handles RPC errors gracefully during scan, fetch, pric
     async paused() { return false; },
     filters: { OrderCreated() { return "filter"; } },
     async queryFilter() { return []; },
+    async getPairSlotCount() { return 500n; },
     async getOrdersByPair(t0) {
       if (t0.toLowerCase() === token0A) {
         throw new Error("pair RPC error");
@@ -842,6 +868,7 @@ test("Windmill Strategy - clears pending reservation when match tx reverts on-ch
     async paused() { return false; },
     filters: { OrderCreated() { return "filter"; } },
     async queryFilter() { return []; },
+    async getPairSlotCount() { return 500n; },
     async getOrdersByPair() { return [601n, 602n]; },
     async getOrder(id) {
       getOrderCalls.push(id);
