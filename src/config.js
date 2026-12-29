@@ -1,3 +1,5 @@
+// Node.js resets longer timer delays to 1 ms.
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const TRUE_VALUES = new Set(["1", "true", "yes", "y", "on"]);
 const FALSE_VALUES = new Set(["0", "false", "no", "n", "off"]);
 const LOG_LEVELS = new Set(["debug", "info", "warn", "error"]);
@@ -156,7 +158,7 @@ export function loadConfig({
   const intervalMs = parseInteger(
     values.get("interval-ms") ?? env.KEEPER_INTERVAL_MS,
     15000,
-    { min: 1000, variable: "KEEPER_INTERVAL_MS" }
+    { min: 1000, max: MAX_TIMER_DELAY_MS, variable: "KEEPER_INTERVAL_MS" }
   );
 
   const maxActionsPerCycle = parseInteger(env.MAX_ACTIONS_PER_CYCLE, 25, {
