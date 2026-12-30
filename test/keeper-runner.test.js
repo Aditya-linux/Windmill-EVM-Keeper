@@ -220,6 +220,114 @@ test("stop() ends the wait between cycles", { timeout: 2000 }, async () => {
   assert.equal(runner.lastError, null);
 });
 
+test("stop() during logStartup() keeps isReady false and skips runCycle() in once mode", async () => {
+  let resolveNetwork;
+  const deferredNetwork = new Promise((resolve) => {
+    resolveNetwork = resolve;
+  });
+  let getWorkItemsCalled = false;
+
+  const runner = new KeeperRunner({
+    config: createBaseConfig({ once: true }),
+    provider: {
+      getNetwork() {
+        return deferredNetwork;
+      }
+    },
+    signer: null,
+    contract: null,
+    strategy: {
+      name: "stop-during-startup-test",
+      async getWorkItems() {
+        getWorkItemsCalled = true;
+        return [];
+      }
+    },
+    logger: createLogger()
+  });
+
+  const startPromise = runner.start();
+  await Promise.resolve();
+  runner.stop("SIGINT");
+  resolveNetwork({ chainId: 1n });
+  await startPromise;
+
+  assert.equal(runner.stopped, true);
+  assert.equal(runner.isReady, false);
+  assert.equal(runner.getStatus().isHealthy, false);
+  assert.equal(getWorkItemsCalled, false);
+});
+
+test("runCycle() aborts remaining queued work items when stop() is called mid-cycle", async () => {
+  const executed = [];
+  let runnerRef;
+
+  const runner = new KeeperRunner({
+    config: createBaseConfig({ maxActionsPerCycle: 10 }),
+    provider: createProvider(),
+    signer: null,
+    contract: null,
+    strategy: {
+      name: "stop-mid-cycle-test",
+      async getWorkItems() {
+        return [{ id: 1 }, { id: 2 }, { id: 3 }];
+      },
+      async executeWorkItem({ item }) {
+        executed.push(item.id);
+        if (item.id === 1) {
+          runnerRef.stop("SIGINT");
+        }
+        return {
+          hash: `0x${item.id}`,
+          async wait() {
+            return { status: 1 };
+          }
+        };
+      }
+    },
+    logger: createLogger()
+  });
+  runnerRef = runner;
+
+  await runner.runCycle();
+
+  assert.deepEqual(executed, [1]);
+  assert.equal(runner.getStatus().lastCycle.discovered, 3);
+  assert.equal(runner.getStatus().lastCycle.processed, 1);
+  assert.equal(runner.getStatus().lastCycle.succeeded, 1);
+});
+
+test("runCycle() skips work item execution if stop() is called during getWorkItems()", async () => {
+  const executed = [];
+  let runnerRef;
+
+  const runner = new KeeperRunner({
+    config: createBaseConfig({ maxActionsPerCycle: 10 }),
+    provider: createProvider(),
+    signer: null,
+    contract: null,
+    strategy: {
+      name: "stop-during-discovery-test",
+      async getWorkItems() {
+        runnerRef.stop("SIGTERM");
+        return [{ id: 1 }, { id: 2 }];
+      },
+      async executeWorkItem({ item }) {
+        executed.push(item.id);
+        return null;
+      }
+    },
+    logger: createLogger()
+  });
+  runnerRef = runner;
+
+  await runner.runCycle();
+
+  assert.deepEqual(executed, []);
+  assert.equal(runner.getStatus().lastCycle.discovered, 2);
+  assert.equal(runner.getStatus().lastCycle.processed, 0);
+});
+
 test("RecoverableNonceManager preserves address and recovers nonce after pre-broadcast failure", async () => {
   let pendingCount = 10;
   const mockProvider = {

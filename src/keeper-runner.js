@@ -78,8 +78,15 @@ export class KeeperRunner {
   }
 
   async start() {
+    if (this.stopped) {
+      return;
+    }
+
     this.startedAt = new Date().toISOString();
     await this.logStartup();
+    if (this.stopped) {
+      return;
+    }
     this.isReady = true;
 
     if (this.config.once) {
@@ -157,6 +164,10 @@ export class KeeperRunner {
   }
 
   async runCycle() {
+    if (this.stopped) {
+      return;
+    }
+
     const cycleStartedAt = Date.now();
     let now;
     try {
@@ -198,6 +209,14 @@ export class KeeperRunner {
     let skipped = 0;
 
     for (let index = 0; index < selectedItems.length; index += 1) {
+      if (this.stopped) {
+        this.logger.warn("Stopping cycle early before remaining work items", {
+          completed: index,
+          remaining: selectedItems.length - index
+        });
+        break;
+      }
+
       const item = selectedItems[index];
       const itemLabel = describeItem(this.strategy, item, index);
 
@@ -243,15 +262,16 @@ export class KeeperRunner {
       }
     }
 
+    const processed = succeeded + failed + skipped;
     this.logger.info("Cycle complete", {
       discovered: workItems.length,
-      processed: selectedItems.length,
+      processed,
       succeeded,
       failed,
       skipped,
       elapsedMs: Date.now() - cycleStartedAt
     });
-    this.recordCycle({ discovered: workItems.length, processed: selectedItems.length, succeeded, failed, skipped, cycleStartedAt });
+    this.recordCycle({ discovered: workItems.length, processed, succeeded, failed, skipped, cycleStartedAt });
   }
 
   recordCycle({ discovered, processed, succeeded, failed, skipped, cycleStartedAt }) {
