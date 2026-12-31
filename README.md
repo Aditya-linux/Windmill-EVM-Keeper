@@ -76,6 +76,8 @@ LOG_LEVEL=info
 DEPLOY_BLOCK=11466622
 ```
 
+The polling interval (`KEEPER_INTERVAL_MS` or `--interval-ms`) must be between 1,000 and 2,147,483,647 milliseconds, inclusive. The CLI option takes precedence.
+
 ---
 
 ## 💻 Local Execution & Testing

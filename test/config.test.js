@@ -22,6 +22,19 @@ test("loadConfig reads defaults", () => {
   assert.equal(config.telemetryId, "");
 });
 
+test("loadConfig enforces the Node.js timer limit for environment and CLI intervals", () => {
+  for (const options of [
+    (value) => ({ env: { KEEPER_INTERVAL_MS: value }, argv: [] }),
+    (value) => ({ env: {}, argv: [`--interval-ms=${value}`] })
+  ]) {
+    assert.equal(loadConfig(options("2147483647")).intervalMs, 2_147_483_647);
+    assert.throws(
+      () => loadConfig(options("2147483648")),
+      /KEEPER_INTERVAL_MS must be less than or equal to 2147483647/
+    );
+  }
+});
+
 test("loadConfig validates telemetry settings", () => {
   const configured = loadConfig({
     env: { TELEMETRY_PORT: "65535", TELEMETRY_HOST: " 0.0.0.0 ", TELEMETRY_ID: "  primary-keeper  " },
