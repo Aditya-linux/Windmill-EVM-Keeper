@@ -368,3 +368,190 @@ test("RecoverableNonceManager reserves distinct nonces for concurrent sendTransa
   assert.equal(dispatchedNonces[0], 100, "First transaction should receive nonce 100");
   assert.equal(dispatchedNonces[1], 101, "Second concurrent transaction should receive reserved nonce 101");
 });
+
+test("RecoverableNonceManager does not reuse a broadcast nonce after concurrent pre-broadcast failure on lagging RPC", async () => {
+  const broadcastNonces = [];
+  let populateCalls = 0;
+
+  const mockBaseSigner = {
+    address: "0x1234567890123456789012345678901234567890",
+    provider: {
+      async getTransactionCount() {
+        return 10; // RPC lags and has not indexed txA yet
+      }
+    },
+    async getAddress() { return this.address; },
+    async getNonce() { return 10; },
+    async populateTransaction(tx) {
+      populateCalls += 1;
+      if (populateCalls === 2) {
+        throw new Error("estimateGas reverted for txB");
+      }
+      return { ...tx };
+    },
+    async sendTransaction(tx) {
+      broadcastNonces.push({ data: tx.data, nonce: tx.nonce });
+      return { hash: `0x${tx.data}-${tx.nonce}` };
+    }
+  };
+
+  const managedSigner = new RecoverableNonceManager(mockBaseSigner);
+
+  const [resA, resB] = await Promise.allSettled([
+    managedSigner.sendTransaction({ data: "txA" }),
+    managedSigner.sendTransaction({ data: "txB" })
+  ]);
+  const resC = await managedSigner.sendTransaction({ data: "txC" });
+
+  assert.equal(resA.status, "fulfilled");
+  assert.equal(resB.status, "rejected");
+  assert.equal(resC.hash, "0xtxC-11");
+  assert.deepEqual(broadcastNonces, [
+    { data: "txA", nonce: 10 },
+    { data: "txC", nonce: 11 }
+  ]);
+});
+
+test("RecoverableNonceManager re-reads provider nonce after reconcileNonce RPC lookup recovers", async () => {
+  const broadcastNonces = [];
+  let sendCalls = 0;
+  let countCalls = 0;
+
+  const mockBaseSigner = {
+    address: "0x1234567890123456789012345678901234567890",
+    provider: {
+      async getTransactionCount() {
+        countCalls += 1;
+        if (countCalls === 1) {
+          return 20;
+        }
+        if (countCalls === 2) {
+          throw new Error("RPC timeout while reconciling nonce");
+        }
+        return 21;
+      }
+    },
+    async getAddress() { return this.address; },
+    async getNonce() { return 20; },
+    async populateTransaction(tx) { return { ...tx }; },
+    async sendTransaction(tx) {
+      sendCalls += 1;
+      if (sendCalls === 2) {
+        throw new Error("transient broadcast timeout");
+      }
+      broadcastNonces.push({ data: tx.data, nonce: tx.nonce });
+      return { hash: `0x${tx.data}-${tx.nonce}` };
+    }
+  };
+
+  const managedSigner = new RecoverableNonceManager(mockBaseSigner);
+
+  await managedSigner.sendTransaction({ data: "txA" });
+  await assert.rejects(
+    () => managedSigner.sendTransaction({ data: "txB" }),
+    /transient broadcast timeout/
+  );
+  await managedSigner.sendTransaction({ data: "txC" });
+
+  assert.deepEqual(broadcastNonces, [
+    { data: "txA", nonce: 20 },
+    { data: "txC", nonce: 21 }
+  ]);
+});
+
+function createTimeoutRecoveryManager(initialNonce) {
+  let pendingCount = initialNonce;
+  let rpcAvailable = true;
+  let sendCalls = 0;
+  const broadcastNonces = [];
+  const mockProvider = {
+    async getTransactionCount() {
+      if (!rpcAvailable) {
+        throw new Error("RPC unavailable");
+      }
+      return pendingCount;
+    }
+  };
+  const mockBaseSigner = {
+    address: "0x1234567890123456789012345678901234567890",
+    provider: mockProvider,
+    async getAddress() { return this.address; },
+    async getNonce() {
+      if (!rpcAvailable) {
+        throw new Error("RPC unavailable");
+      }
+      return pendingCount;
+    },
+    async populateTransaction(tx) { return { ...tx }; },
+    async sendTransaction(tx) {
+      broadcastNonces.push(tx.nonce);
+      sendCalls += 1;
+      if (sendCalls === 1) {
+        rpcAvailable = false;
+        throw new Error("broadcast timeout");
+      }
+      return { hash: `0x${tx.nonce}` };
+    }
+  };
+
+  return {
+    managedSigner: new RecoverableNonceManager(mockBaseSigner),
+    broadcastNonces,
+    setPendingCount(value) { pendingCount = value; },
+    setRpcAvailable(value) { rpcAvailable = value; }
+  };
+}
+
+test("RecoverableNonceManager reuses nonce when timed-out broadcast was never accepted", async () => {
+  const initialNonce = 30;
+  const { managedSigner, broadcastNonces, setRpcAvailable } =
+    createTimeoutRecoveryManager(initialNonce);
+
+  await assert.rejects(
+    () => managedSigner.sendTransaction({ data: "txA" }),
+    /broadcast timeout/
+  );
+
+  setRpcAvailable(true);
+  await managedSigner.sendTransaction({ data: "txB" });
+
+  assert.deepEqual(broadcastNonces, [initialNonce, initialNonce]);
+});
+
+test("RecoverableNonceManager follows provider nonce when timed-out broadcast was accepted", async () => {
+  const initialNonce = 40;
+  const { managedSigner, broadcastNonces, setPendingCount, setRpcAvailable } =
+    createTimeoutRecoveryManager(initialNonce);
+
+  await assert.rejects(
+    () => managedSigner.sendTransaction({ data: "txA" }),
+    /broadcast timeout/
+  );
+
+  setPendingCount(initialNonce + 1);
+  setRpcAvailable(true);
+  await managedSigner.sendTransaction({ data: "txB" });
+
+  assert.deepEqual(broadcastNonces, [initialNonce, initialNonce + 1]);
+});
+
+test("RecoverableNonceManager does not broadcast while nonce lookup remains unavailable", async () => {
+  const initialNonce = 50;
+  const { managedSigner, broadcastNonces, setRpcAvailable } =
+    createTimeoutRecoveryManager(initialNonce);
+
+  await assert.rejects(
+    () => managedSigner.sendTransaction({ data: "txA" }),
+    /broadcast timeout/
+  );
+  await assert.rejects(
+    () => managedSigner.sendTransaction({ data: "txB" }),
+    /RPC unavailable/
+  );
+  assert.deepEqual(broadcastNonces, [initialNonce]);
+
+  setRpcAvailable(true);
+  await managedSigner.sendTransaction({ data: "txC" });
+
+  assert.deepEqual(broadcastNonces, [initialNonce, initialNonce]);
+});
