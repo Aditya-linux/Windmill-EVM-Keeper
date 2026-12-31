@@ -136,6 +136,97 @@ test("Windmill Strategy - executeWorkItem returns transaction without redundant 
   assert.equal(typeof matchOrdersParams.deadline, "number");
 });
 
+test("Windmill Strategy - simulates matchOrders before sending the transaction", async () => {
+  const strategy = createWindmillStrategy();
+  const logger = createMockLogger();
+  const calls = [];
+  const mockTx = {
+    hash: "0xpreflight-ok",
+    async wait() {
+      return { status: 1 };
+    }
+  };
+
+  const matchOrders = async (buyId, sellId, deadline) => {
+    calls.push({ type: "send", buyId, sellId, deadline });
+    return mockTx;
+  };
+  matchOrders.staticCall = async (buyId, sellId, deadline) => {
+    calls.push({ type: "simulate", buyId, sellId, deadline });
+    return "0x";
+  };
+
+  const item = {
+    buy: { id: 101n },
+    sell: { id: 202n }
+  };
+
+  const result = await strategy.executeWorkItem({
+    item,
+    contract: { matchOrders },
+    logger
+  });
+
+  assert.equal(result, mockTx);
+  assert.deepEqual(calls.map((call) => call.type), ["simulate", "send"]);
+  assert.equal(calls[0].buyId, 101n);
+  assert.equal(calls[0].sellId, 202n);
+  assert.equal(calls[0].deadline, calls[1].deadline);
+});
+
+test("Windmill Strategy - skips a match when preflight simulation reverts", async () => {
+  const strategy = createWindmillStrategy();
+  const logger = createMockLogger();
+  let matchOrdersCalled = false;
+
+  const matchOrders = async () => {
+    matchOrdersCalled = true;
+    return { hash: "0xshould-not-send" };
+  };
+  matchOrders.staticCall = async () => {
+    throw Object.assign(new Error("execution reverted: OrderNotActive"), {
+      code: "CALL_EXCEPTION"
+    });
+  };
+
+  const result = await strategy.executeWorkItem({
+    item: { buy: { id: 101n }, sell: { id: 202n } },
+    contract: { matchOrders },
+    logger
+  });
+
+  assert.equal(matchOrdersCalled, false);
+  assert.equal(result.skipped, true);
+  assert.match(result.reason, /OrderNotActive/);
+});
+
+test("Windmill Strategy - propagates non-revert preflight errors", async () => {
+  const strategy = createWindmillStrategy();
+  const logger = createMockLogger();
+  let matchOrdersCalled = false;
+  const networkError = Object.assign(new Error("RPC unavailable"), {
+    code: "NETWORK_ERROR"
+  });
+
+  const matchOrders = async () => {
+    matchOrdersCalled = true;
+    return { hash: "0xshould-not-send" };
+  };
+  matchOrders.staticCall = async () => {
+    throw networkError;
+  };
+
+  await assert.rejects(
+    () => strategy.executeWorkItem({
+      item: { buy: { id: 101n }, sell: { id: 202n } },
+      contract: { matchOrders },
+      logger
+    }),
+    (error) => error === networkError
+  );
+  assert.equal(matchOrdersCalled, false);
+});
+
 test("Windmill Strategy - tracks pending settlements and skips them in getWorkItems", async () => {
   const strategy = createWindmillStrategy();
   const logger = createMockLogger();
