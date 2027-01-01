@@ -18,6 +18,7 @@
 
 - **Windmill Dutch-Auction Matching**: Scans orders, updates prices dynamically according to linear slope decay formulas, and pairs matching buyer and seller orders.
 - **Dynamic Pair Discovery**: Automatically discovers active token pairs by scanning `OrderCreated` events starting from `DEPLOY_BLOCK`.
+- **Preflight Match Simulation**: Static-calls `matchOrders` before submitting a transaction, skipping reverting matches without spending keeper gas.
 - **Automated PowerShell Runner (`run_keeper.ps1`)**: One-click setup script that verifies environment variables, installs missing dependencies, and starts the keeper loop.
 - **Execution & Safety Controls**: Built-in support for `DRY_RUN`, `MAX_ACTIONS_PER_CYCLE`, `EXPECTED_CHAIN_ID`, and gas/confirmation settings.
 - **Production Runtime**: Graceful lifecycle management (`SIGINT`/`SIGTERM`), error retry limits, health checks, and structured JSON logs.
@@ -74,6 +75,8 @@ DRY_RUN=false
 LOG_LEVEL=info
 DEPLOY_BLOCK=11466622
 ```
+
+The polling interval (`KEEPER_INTERVAL_MS` or `--interval-ms`) must be between 1,000 and 2,147,483,647 milliseconds, inclusive. The CLI option takes precedence.
 
 ---
 

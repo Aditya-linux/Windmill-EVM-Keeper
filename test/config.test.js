@@ -22,6 +22,19 @@ test("loadConfig reads defaults", () => {
   assert.equal(config.telemetryId, "");
 });
 
+test("loadConfig enforces the Node.js timer limit for environment and CLI intervals", () => {
+  for (const options of [
+    (value) => ({ env: { KEEPER_INTERVAL_MS: value }, argv: [] }),
+    (value) => ({ env: {}, argv: [`--interval-ms=${value}`] })
+  ]) {
+    assert.equal(loadConfig(options("2147483647")).intervalMs, 2_147_483_647);
+    assert.throws(
+      () => loadConfig(options("2147483648")),
+      /KEEPER_INTERVAL_MS must be less than or equal to 2147483647/
+    );
+  }
+});
+
 test("loadConfig validates telemetry settings", () => {
   const configured = loadConfig({
     env: { TELEMETRY_PORT: "65535", TELEMETRY_HOST: " 0.0.0.0 ", TELEMETRY_ID: "  primary-keeper  " },
@@ -55,4 +68,61 @@ test("loadConfig supports cli overrides", () => {
   assert.equal(config.dryRun, true);
   assert.equal(config.strategyName, "contract-task-template");
   assert.equal(config.intervalMs, 9000);
+});
+
+test("loadConfig parses explicit boolean values for --dry-run and --once", () => {
+  const enabled = loadConfig({
+    env: { DRY_RUN: "false" },
+    argv: ["--dry-run=true", "--once=yes"]
+  });
+  assert.equal(enabled.dryRun, true);
+  assert.equal(enabled.once, true);
+
+  const overriddenFalse = loadConfig({
+    env: { DRY_RUN: "true" },
+    argv: ["--dry-run=false", "--once=0"]
+  });
+  assert.equal(overriddenFalse.dryRun, false);
+  assert.equal(overriddenFalse.once, false);
+
+  const lastWins = loadConfig({
+    env: {},
+    argv: ["--DRY-RUN", "--dry-run=false"]
+  });
+  assert.equal(lastWins.dryRun, false);
+});
+
+test("loadConfig rejects unknown, mistyped, or malformed CLI arguments", () => {
+  for (const argv of [
+    ["--dryrun"],
+    ["--dry_run"],
+    ["--unknown=1"],
+    ["--strategy"],
+    ["--dry-run", "true"]
+  ]) {
+    assert.throws(
+      () => loadConfig({ env: {}, argv }),
+      /Unknown or malformed option|Unexpected argument/
+    );
+  }
+
+  for (const argv of [
+    ["--dry-run="],
+    ["--once="],
+    ["--strategy="],
+    ["--interval-ms="]
+  ]) {
+    assert.throws(() => loadConfig({ env: {}, argv }), /Missing value/);
+  }
+
+  for (const token of ["--dry-run=maybe", "--once=maybe"]) {
+    assert.throws(
+      () => loadConfig({ env: {}, argv: [token] }),
+      (error) =>
+        error instanceof Error &&
+        error.message.includes(`option "${token}"`) &&
+        error.message.includes("Invalid boolean value: maybe") &&
+        error.message.includes("Supported options:")
+    );
+  }
 });
