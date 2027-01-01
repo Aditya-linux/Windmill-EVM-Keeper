@@ -121,6 +121,7 @@ test("Windmill Strategy - uses inclusive scan windows and respects the per-cycle
       queryFilterCalls.push({ start, end });
       return [];
     },
+    async getPairSlotCount() { return 500n; },
     async getOrdersByPair() { return []; }
   };
 
@@ -200,6 +201,7 @@ test("Windmill Strategy - shrinks scan chunks on range errors and persists the l
       }
       return [];
     },
+    async getPairSlotCount() { return 500n; },
     async getOrdersByPair(firstToken, secondToken) {
       pairQueries.push(
         [firstToken.toLowerCase(), secondToken.toLowerCase()].sort().join("-")
@@ -260,6 +262,7 @@ test("Windmill Strategy - warns and retries the same block after persistent scan
       queryFilterCalls.push({ start, end });
       throw new Error("persistent RPC failure");
     },
+    async getPairSlotCount() { return 500n; },
     async getOrdersByPair() { return []; }
   };
   const provider = {
@@ -315,6 +318,7 @@ test("Windmill Strategy - restores the scan chunk after a transient outage", asy
       }
       return [];
     },
+    async getPairSlotCount() { return 500n; },
     async getOrdersByPair() { return []; }
   };
   const provider = {
