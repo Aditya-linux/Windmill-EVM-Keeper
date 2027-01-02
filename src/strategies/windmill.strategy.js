@@ -187,10 +187,37 @@ async function monitorPendingMatch({
     }
   }
 
-  // Clear reservations only after establishing terminal state (or giving up after max attempts when not shutting down)
-  if (settled || !signal?.aborted) {
+  if (!settled && !signal?.aborted) {
+    if (
+      tx?.from &&
+      typeof tx?.nonce === "number" &&
+      typeof activeProvider?.getTransactionCount === "function"
+    ) {
+      try {
+        const latestNonce = await activeProvider.getTransactionCount(tx.from, "latest");
+        if (latestNonce > tx.nonce) {
+          logger.debug?.(
+            `Match tx ${tx?.hash} nonce ${tx.nonce} already consumed (latest nonce ${latestNonce}); clearing reservations`
+          );
+          settled = true;
+        }
+      } catch (err) {
+        logger.debug?.(
+          `Failed to check nonce state for unconfirmed tx ${tx?.hash}: ${err?.message || err}`
+        );
+      }
+    }
+  }
+
+  // Clear reservations only after terminal state is confirmed (receipt mined/reverted or nonce consumed).
+  // Retain them when the tx is still unmined/unknown to prevent duplicate matchOrders submissions.
+  if (settled) {
     pendingOrderIds.delete(buyIdStr);
     pendingOrderIds.delete(sellIdStr);
+  } else if (!signal?.aborted) {
+    logger.warn?.(
+      `Match tx ${tx?.hash} still unconfirmed after ${maxAttempts} attempts; retaining reservations for orders ${buyIdStr}/${sellIdStr}`
+    );
   }
 }
 

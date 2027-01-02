@@ -472,6 +472,146 @@ test("Windmill Strategy - passes pollIntervalMs as timeout to tx.wait and handle
   );
 });
 
+test("Windmill Strategy - retains pending reservations when maxAttempts expires while tx is still unmined", async (t) => {
+  const strategy = createWindmillStrategy();
+  t.after(() => strategy.stop());
+  const warnings = [];
+  const logger = {
+    ...createMockLogger(),
+    warn(msg) {
+      warnings.push(msg);
+    }
+  };
+  let waitCount = 0;
+
+  const mockTx = {
+    hash: "0xunmined123",
+    from: "0xkeeper",
+    nonce: 7,
+    async wait() {
+      waitCount += 1;
+      const err = new Error("wait for transaction timeout");
+      err.code = "TIMEOUT";
+      throw err;
+    }
+  };
+
+  const provider = {
+    async getBlockNumber() { return 100; },
+    async getTransactionReceipt() { return null; },
+    async getTransactionCount() { return 7; } // nonce 7 not yet mined
+  };
+
+  const contract = {
+    async paused() { return false; },
+    filters: { OrderCreated() { return "filter"; } },
+    async queryFilter() { return []; },
+    async getPairSlotCount() { return 2n; },
+    async getOrdersByPair() { return [501n, 502n]; },
+    async getOrder(id) {
+      return id === 501n
+        ? { id: 501n, maker: "0xbuyer", active: true, expiry: 0n, isBuy: true, tokenIn: "0xA", tokenOut: "0xB" }
+        : { id: 502n, maker: "0xseller", active: true, expiry: 0n, isBuy: false, tokenIn: "0xB", tokenOut: "0xA" };
+    },
+    async currentPrice(id) { return id === 501n ? 130n : 100n; },
+    async matchOrders() { return mockTx; }
+  };
+
+  await strategy.executeWorkItem({
+    item: { buy: { id: 501n }, sell: { id: 502n } },
+    contract,
+    logger,
+    provider,
+    pollIntervalMs: 15,
+    maxAttempts: 2
+  });
+
+  const deadline = Date.now() + 1000;
+  while (warnings.length === 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+
+  assert.equal(waitCount, 2, "Should poll up to maxAttempts");
+  assert.ok(
+    warnings.some((m) => m.includes("retaining reservations")),
+    "Should warn when retaining reservations for unconfirmed tx"
+  );
+
+  // Subsequent cycle must NOT re-emit the same unmined pair as a work item
+  const workItems = await strategy.getWorkItems({ now: 1000, provider, contract, logger });
+  assert.equal(workItems.length, 0, "Unmined pair must remain reserved after maxAttempts expires");
+});
+
+test("Windmill Strategy - clears pending reservations when unconfirmed tx nonce is already consumed", async (t) => {
+  const strategy = createWindmillStrategy();
+  t.after(() => strategy.stop());
+  const warnings = [];
+  const logger = {
+    ...createMockLogger(),
+    warn(msg) {
+      warnings.push(msg);
+    }
+  };
+  let nonceChecked = false;
+
+  const mockTx = {
+    hash: "0xreplaced123",
+    from: "0xkeeper",
+    nonce: 7,
+    async wait() {
+      const err = new Error("wait for transaction timeout");
+      err.code = "TIMEOUT";
+      throw err;
+    }
+  };
+
+  const provider = {
+    async getBlockNumber() { return 100; },
+    async getTransactionReceipt() { return null; },
+    async getTransactionCount() {
+      nonceChecked = true;
+      return 8; // nonce 7 was mined/replaced
+    }
+  };
+
+  const contract = {
+    async paused() { return false; },
+    filters: { OrderCreated() { return "filter"; } },
+    async queryFilter() { return []; },
+    async getPairSlotCount() { return 2n; },
+    async getOrdersByPair() { return [601n, 602n]; },
+    async getOrder(id) {
+      return id === 601n
+        ? { id: 601n, maker: "0xbuyer", active: true, expiry: 0n, isBuy: true, tokenIn: "0xA", tokenOut: "0xB" }
+        : { id: 602n, maker: "0xseller", active: true, expiry: 0n, isBuy: false, tokenIn: "0xB", tokenOut: "0xA" };
+    },
+    async currentPrice(id) { return id === 601n ? 130n : 100n; },
+    async matchOrders() { return mockTx; }
+  };
+
+  await strategy.executeWorkItem({
+    item: { buy: { id: 601n }, sell: { id: 602n } },
+    contract,
+    logger,
+    provider,
+    pollIntervalMs: 15,
+    maxAttempts: 2
+  });
+
+  const deadline = Date.now() + 1000;
+  while (!nonceChecked && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  assert.equal(nonceChecked, true, "Should check latest nonce after maxAttempts");
+  assert.equal(warnings.length, 0, "Should not warn when nonce is confirmed consumed");
+
+  // Reservations should now be cleared so the next cycle can rediscover active orders
+  const workItems = await strategy.getWorkItems({ now: 1000, provider, contract, logger });
+  assert.equal(workItems.length, 1, "Reservations should be cleared once nonce is consumed");
+});
+
 test("Windmill Strategy - keeps paging past short and empty pages", async (t) => {
   const strategy = createWindmillStrategy();
   t.after(() => strategy.stop());
